@@ -10,10 +10,10 @@ from shared import telemetry
 from shared.http import call, invoke, service
 from shared.settings import PORTS, PROJECT
 
-from . import applications, observations, registry, workflows
+from . import applications, k8s, observations, registry, workflows
 
 app = service("control")
-for module in (applications, registry, workflows, observations):
+for module in (applications, registry, workflows, observations, k8s):
     app.include_router(module.router)
 WEB = PROJECT / "web"
 NATIVE = os.getenv("FLOW_NATIVE") == "1"

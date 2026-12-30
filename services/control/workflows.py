@@ -41,6 +41,15 @@ with database("control") as conn:
 
 
 class Parameters(TrainingOptions, extra="forbid"):
+    creator: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
+    training_queue: str | None = Field(None, pattern="^(bj|sh|gz)-recstore-training$")
+    inference_queue: str | None = Field(None, pattern="^(bj|sh|gz)-recstore-inference$")
+    training_cpu: int | None = Field(None, ge=1, le=4096)
+    training_memory: int | None = Field(None, ge=1, le=65536)
+    training_gpu: int | None = Field(None, ge=0, le=512)
+    inference_cpu: int | None = Field(None, ge=1, le=4096)
+    inference_memory: int | None = Field(None, ge=1, le=65536)
+    inference_gpu: int | None = Field(None, ge=0, le=512)
     config_id: int | None = Field(default=None, ge=1)
     dataset_id: int | None = Field(default=None, ge=1)
     version: int | None = Field(default=None, ge=1)
