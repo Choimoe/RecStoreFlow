@@ -10,7 +10,9 @@ import time
 from pathlib import Path
 
 import requests
+from fastapi import HTTPException
 
+from shared import telemetry
 from shared.http import call, invoke
 from shared.settings import CONTROL, MINIO_PORT, PORTS, PROJECT
 
@@ -180,9 +182,26 @@ def launch(name, port, zone, native, children):
 
 
 def restore_active_versions():
+    # FLOW_DATA is set during native setup, before importing storage.
+    from shared.scheduler import recovery_plan
+
     for version in call(f"http://127.0.0.1:{PORTS['experiment']}/active")["versions"]:
         snapshot = invoke("archive", "load", {"version": version})
-        invoke("inference", "restore", dict(snapshot, version=version))
+        restored = False
+        for spec in recovery_plan(version) or [{}]:
+            ctx = telemetry.context.set({"appkey": spec.pop("appkey", telemetry.ONLINE)})
+            try:
+                invoke("inference", "restore", dict(snapshot, version=version, **spec))
+                restored = True
+            except HTTPException as error:
+                print(
+                    f"V{version} {spec.get('inference_queue', '')} recovery failed: {error.detail}",
+                    flush=True,
+                )
+            finally:
+                telemetry.context.reset(ctx)
+        if not restored:
+            raise RuntimeError(f"No available replica for V{version}")
 
 
 def run(native, clickhouse, children):

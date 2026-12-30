@@ -1,16 +1,39 @@
 import numpy as np
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from shared.http import call, service
 from shared.ps_client import parameter_address
+
+from . import deployment
 
 app = service("inference")
 
 
 @app.post("/restore")
 def restore(body: dict):
-    return call(parameter_address() + "/restore", body)
+    try:
+        version = Version.model_validate(body).version
+    except ValidationError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    def load():
+        call(parameter_address() + "/restore", body)
+        return None, None
+
+    def healthy():
+        return any(r["version"] == version for r in listing())
+
+    return deployment.deploy(body, version, load, healthy, lambda: remove(version))
+
+
+def remove(version):
+    call(parameter_address() + "/unload", {"version": version})
+
+
+@app.delete("/instances/{version}")
+def unload(version: int, task: str | None = None):
+    return deployment.unload(version, lambda: remove(version), task)
 
 
 @app.post("/check")

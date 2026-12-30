@@ -13,15 +13,14 @@ from pydantic import BaseModel, Field
 
 from recstore_runtime.processes import WORKER, worker_env
 from recstore_runtime.schema import COUNT
-from shared.http import call, service
+from shared.http import service
 from shared.ps_client import active_sessions, allocate
-from shared.settings import PORTS
-from shared.storage import route_lock
+
+from . import deployment
 
 SOURCE = Path(os.environ["RECSTORE_ROOT"]).resolve()
 BUILD = Path(os.getenv("RECSTORE_BUILD", SOURCE / "build")).resolve()
 instances = {}
-management = Lock()
 
 
 def stop(process):
@@ -42,7 +41,7 @@ class Instance:
             self.token = session["token"]
             self.ps = psutil.Process(session["pid"])
             self.servers = session["servers"]
-            directory = Path(session["directory"])
+            self.directory = directory = Path(session["directory"])
             config = directory / "config.json"
             log = stack.enter_context((directory / "worker.log").open("w"))
             channel, child = socket.socketpair()
@@ -100,6 +99,7 @@ class Version(BaseModel):
 
 
 class Restore(Version):
+    model_config = {"extra": "allow"}
     download: str = Field(pattern="^[a-f0-9]{32}$")
     parameters: str = Field(pattern="^[a-f0-9]{64}$")
 
@@ -127,16 +127,24 @@ def listing():
 @app.post("/restore")
 def restore(snapshot: Restore):
     version = snapshot.version
-    with management:
-        old = instances.get(version)
-        if old and old.alive() and old.token in active_sessions():
-            if old.digest != snapshot.parameters:
-                raise HTTPException(409, "Immutable version")
-        else:
-            if old:
-                old.close()
-            instances[version] = Instance(snapshot)
-    return {"restored": version}
+
+    def healthy():
+        old = instances[version]
+        if old.digest != snapshot.parameters:
+            raise HTTPException(409, "Immutable version")
+        return old.alive() and old.token in active_sessions()
+
+    def load():
+        instance = instances[version] = Instance(snapshot)
+        return [instance.worker.pid, instance.ps.pid], instance.directory
+
+    return deployment.deploy(snapshot.model_dump(), version, load, healthy, lambda: remove(version))
+
+
+def remove(version):
+    instance = instances.pop(version, None)
+    if instance:
+        instance.close()
 
 
 @app.post("/check")
@@ -156,12 +164,5 @@ def score(batch: Batch):
 
 
 @app.delete("/instances/{version}")
-def unload(version: int):
-    with route_lock(), management:
-        current = call(f"http://127.0.0.1:{PORTS['experiment']}/active")
-        if version in current["versions"]:
-            raise HTTPException(409, "Cannot stop a routed version")
-        instance = instances.pop(version, None)
-        if instance:
-            instance.close()
-    return {"unloaded": version}
+def unload(version: int, task: str | None = None):
+    return deployment.unload(version, lambda: remove(version), task)

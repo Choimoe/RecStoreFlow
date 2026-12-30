@@ -110,3 +110,10 @@ def snapshot(body: TrainingSnapshot):
 def listing():
     with lock:
         return [{"version": v, "healthy": True} for v in loaded]
+
+
+@app.post("/unload")
+def unload(ref: Version):
+    with lock:
+        loaded.pop(ref.version, None)
+    return {"unloaded": ref.version}

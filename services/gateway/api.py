@@ -129,16 +129,25 @@ def headers(drill=False):
 
 def fanout(action, body):
     targets = [r for r in registry() if r["enabled"]]
+    if body.get("inference_queue"):
+        from shared.scheduler import SITES
+
+        names = {site + "-recstore-inference": v[1] for site, v in SITES.items()}
+        if not isinstance(body["inference_queue"], str) or body["inference_queue"] not in names:
+            raise HTTPException(422, "推理队列不存在")
+        targets = [r for r in targets if r["idc"] == names[body["inference_queue"]]]
     if not targets:
         raise HTTPException(503, "没有启用的推理服务")
     hdr = headers()
+    errors = {}
 
     def send(row):
         try:
             response = requests.post(row["address"] + "/" + action, json=body, headers=hdr, timeout=(1, 90))
             if response.ok:
                 return row["instance"]
-        except requests.RequestException:
+            errors[row["instance"]] = (response.status_code, response.json().get("detail", "副本请求失败"))
+        except (requests.RequestException, ValueError):
             pass
         return None
 
@@ -146,6 +155,8 @@ def fanout(action, body):
         done = list(filter(None, pool.map(send, targets)))
     refresh()
     if not done:
+        if errors and action == "restore":
+            raise HTTPException(*next(iter(errors.values())))
         raise HTTPException(503, "所有副本均未完成 " + action)
     return done
 
