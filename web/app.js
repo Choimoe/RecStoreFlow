@@ -1,6 +1,6 @@
 const one = selector => document.querySelector(selector)
 const main = one('main'), modal = one('dialog')
-const pages = {home:'运行概览',applications:'应用管理',datasets:'数据集管理',train:'训练任务',models:'模型仓库',ab:'在线实验',flows:'流程编排',runs:'执行记录',quality:'质量大盘',dr:'容灾观测',offline:'服务监控',services:'微服务管理',routing:'流量路由',configs:'配置中心'}
+const pages = {home:'运行概览',applications:'应用管理',datasets:'数据集管理',train:'训练任务',models:'模型仓库',ab:'在线实验',tasks:'实验管理',queues:'队列管理',flows:'流程编排',runs:'执行记录',quality:'质量大盘',dr:'容灾观测',offline:'服务监控',services:'微服务管理',routing:'流量路由',configs:'配置中心'}
 const dashboardTabs = {offline:'线下',traffic:'线上'}
 let monitorMode='offline'
 const titles = {backup:'训练与归档',publish:'模型发布',evaluate:'实验评估',rollback:'版本回滚'}
@@ -28,6 +28,7 @@ const paths = {
  models:'M3 7l9-5 9 5-9 5z M3 7v10l9 5 9-5V7 M12 12v10 M7.5 4.5l9 5',
  ab:'M3 20h18 M5 16V9m7 7V4m7 12v-5',
  services:'M3 3h18v7H3z M3 14h18v7H3z M7 6.5h1 M7 17.5h1',
+ tasks:'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3',queues:'M3 4h18v4H3z M3 12h18 M3 17h18',
  play:'M6 4l14 8-14 8z',plus:'M12 4v16M4 12h16',refresh:'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',
  close:'M5 5l14 14M5 19 19 5',up:'M5 15l7-7 7 7',down:'M5 9l7 7 7-7'
 }
@@ -46,7 +47,7 @@ const number = (key,text,value,min,max)=>`<label>${text}<input type="number" nam
 const head = (text,desc,tools='')=>`<div class="heading"><div><h1>${text}</h1><p>${desc}</p></div><div class="actions">${tools}</div></div>`
 const box = (title,body,tools='')=>`<div class="box"><div class="section"><h2>${title}</h2>${tools}</div>${body}</div>`
 const table = (cols,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${cols.map(col=>'<th>'+col+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`:empty('暂无记录')
-const stateLabel = status=>pill(({completed:'已完成',running:'运行中',failed:'失败',interrupted:'已中断'})[status],status==='completed'?'':status==='running'?'wait':'bad')
+const stateLabel = status=>pill(({completed:'已完成',running:'运行中',failed:'失败',interrupted:'已中断',stopped:'已停止'})[status],status==='completed'?'':status==='running'?'wait':'bad')
 const colors = ['#2868ed','#12b59c']
 const data = {}
 let page, draft, timer, generation=0, busy=false
@@ -79,11 +80,24 @@ function dialog(text,body,confirm,handler){
   modal.showModal()
 }
 async function execute(task){
-  if(busy) return notify('当前操作正在执行')
+  if(busy&&!['tasks','queues'].includes(page)) return notify('当前操作正在执行')
   try{await task()}catch(error){notify(error.message)}
 }
 async function refresh(){
   const ticket=++generation
+  if(['tasks','queues'].includes(page)){
+    try{
+      const [queues,tasks,platform]=await Promise.all([
+        api('/k8s/queues'),page==='tasks'?api('/k8s/experiments?'+new URLSearchParams(taskFilters)):[],api('/platform')
+      ])
+      if(ticket!==generation)return
+      Object.assign(data,{queues,tasks,platform})
+      one('#environment').textContent=platform.native?'原生 PS · MinIO':'本地演示模式'
+      one('#sync').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN')
+      render()
+    }catch(e){notify(e.message)}
+    return
+  }
   const sources=['platform','services','flows','runs','versions','instances','routes','metrics']
   sources.push('applications','configs','datasets')
   if(page==='train')sources.push('jobs')
@@ -120,13 +134,13 @@ function navigate(){
   page=dashboard||Object.hasOwn(pages,hash)?hash:'home'
   const section=dashboard?'offline':page
   one('nav').innerHTML=Object.entries(pages).map(([key,label])=>
-    ({applications:'<small>业务管理</small>',flows:'<small>工作流</small>',quality:'<small>可观测性</small>',services:'<small>微服务治理</small>'}[key]||'')+
+    ({applications:'<small>业务管理</small>',tasks:'<small>K8s 调度</small>',flows:'<small>工作流</small>',quality:'<small>可观测性</small>',services:'<small>微服务治理</small>'}[key]||'')+
     `<a href="#${key===section?page:key}" class="${section===key?'active':''}">${icon(key)}${label}</a>`).join('')
   one('#crumb').innerHTML='<span class="muted">控制台　/　</span>'+pages[section]
   refresh()
 }
 function render(){
-  main.innerHTML=({home,configs:configPage,datasets:datasetPage,dr:drPage,routing:drPage,applications:applicationPage,quality:qualityPage,custom:customPage,onlineMetrics:customPage,offline:monitorPage,ps:monitorPage,onlinePS:monitorPage,traffic:trafficPage,flows:editor,runs:historyPage,train:training,models:repository,ab:experiments,services:registry})[page]()
+  main.innerHTML=({home,tasks:taskPage,queues:queuePage,configs:configPage,datasets:datasetPage,dr:drPage,routing:drPage,applications:applicationPage,quality:qualityPage,custom:customPage,onlineMetrics:customPage,offline:monitorPage,ps:monitorPage,onlinePS:monitorPage,traffic:trafficPage,flows:editor,runs:historyPage,train:training,models:repository,ab:experiments,services:registry})[page]()
   if(['quality','custom','onlineMetrics'].includes(page))initObservation()
   if(['offline','ps','onlinePS'].includes(page))loadMonitor()
   if(page==='traffic')loadTraffic()

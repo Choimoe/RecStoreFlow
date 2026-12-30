@@ -58,7 +58,7 @@ function editor(){
   ${box('服务节点',`<div class="pad"><small>点击追加或拖至画布</small>${palette}</div>`)}
   ${box(`<div class="actions">${selectName}${selectVersion}</div>`,`<div class="canvas"><div class="cap">开始</div>${nodes||empty('将服务节点拖到这里')}<div class="edge"></div><div class="cap">结束</div></div>`,dirty?pill('未部署','wait'):pill('已部署'))}
   ${box('流程设置',`<div class="pad"><label>流程标识<input id="draftName" maxlength="48" placeholder="如：灰度发布" value="${esc(name)}" ${revision?'readonly':''}></label>
-  <div id="settings">${fields(steps,params,true)}</div>
+  <div id="settings">${fields(steps,params,true)+schedulingFields(steps,params)}</div>
   <div class="caption">${steps.length} / 16 个节点 · ${new Set(steps.map(step=>step.split('.')[0])).size} 个服务</div>
   ${warning?'<p class="danger">'+warning+'</p>':'<p>输出自动传给下一节点，调用失败时停止。</p>'}
   <div class="list"><small>每次部署生成新修订。选择旧修订可直接运行或重新部署。</small></div></div>`)}
@@ -121,7 +121,7 @@ function switchDraft(name,revision){
   render()
 }
 function fieldValue(key,value){
-  return key==='optimizer'?value:Number(value)
+  return (key==='optimizer'||key==='creator'||key.endsWith('_queue'))?value:Number(value)
 }
 function values(inputs){
   return Object.fromEntries(Object.entries(inputs).filter(([,value])=>value!=='').map(([key,value])=>[key,fieldValue(key,value)]))
@@ -154,11 +154,11 @@ function launch(flow,overrides={}){
   const preset=data.configs.find(c=>c.id===params.config_id)
   if(overrides.config_id&&preset)Object.assign(params,preset.params,overrides)
   const offline=flow.steps.some(s=>['training.train','archive.save','experiment.replay'].includes(s))
-  const text=businessSelector(offline?'offline':'online')+fields(flow.steps,params)
+  const text=businessSelector(offline?'offline':'online')+fields(flow.steps,params)+schedulingFields(flow.steps,params)
   const path=flow.steps.map(step=>actions[step]).join(' → ')
   dialog(title(flow.name)+' · r'+flow.revision,'<p class="list">'+path+'</p>'+text,'确认运行',({appkey,...inputs})=>{
     const args=values(inputs)
-    for(const key of ['config_id','dataset_id'])if(key in inputs&&!inputs[key])args[key]=null
+    for(const key of ['config_id','dataset_id','inference_queue'])if(key in inputs&&!inputs[key])args[key]=null
     return runFlow(flow,args,appkey)
   })
   if(flow.steps.includes('training.train')){
@@ -169,7 +169,10 @@ function launch(flow,overrides={}){
 async function runFlow(flow,inputs,appkey){
   busy=true
   notify('正在执行 '+flow.name+'，可在执行记录中查看节点进度')
-  if(data.platform.native&&flow.steps.includes('training.train')){
+  if(page==='tasks'){
+    Object.assign(taskFilters,{queue:'',tenant:'',status:'',offset:0})
+    refresh()
+  }else if(data.platform.native&&flow.steps.includes('training.train')){
     monitorSelection.offline=''
     location.hash='offline'
   }else if(page!=='runs')location.hash='runs'
@@ -191,6 +194,7 @@ function predict(){
 }
 async function handle(op){
   const [action,key]=op.split(':'), index=Number(key)
+  if(action.startsWith('ks-'))return clusterAction(action.slice(3),key)
   if(action.startsWith('dr-'))return drAction(action,key)
   if(action.startsWith('ml-'))return manageML(action,key)
   if(action==='close')return modal.close()
@@ -238,6 +242,6 @@ document.addEventListener('click',event=>{
 window.addEventListener('hashchange',navigate)
 one('#refresh').innerHTML=icon('refresh')+'刷新'
 setInterval(()=>{
-  if(!document.hidden&&!modal.open&&['runs','train','home'].includes(page))refresh()
+  if(!document.hidden&&!modal.open&&['runs','train','home','queues','tasks'].includes(page)&&!main.contains(document.activeElement))refresh()
 },2000)
 navigate()
