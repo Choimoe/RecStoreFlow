@@ -5,6 +5,7 @@ import os
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from shared import scheduler
 from shared.http import service
 from shared.storage import ROOT, database
 
@@ -70,6 +71,7 @@ def save(artifact: Artifact):
             temporary.write_bytes(data)
             temporary.replace(path)
         fetch(digest)
+    scheduler.archived(artifact.training, version, key)
     return {"version": version, "digest": digest}
 
 

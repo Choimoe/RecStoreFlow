@@ -1,6 +1,8 @@
 """CPU-only MF trainer for the local parameter backend."""
 
-from shared.http import invoke
+from shared import scheduler
+from shared.http import call
+from shared.ps_client import parameter_address
 
 NAME = "local"
 
@@ -8,6 +10,7 @@ NAME = "local"
 def train(token, options, lineage, rows):
     import numpy as np
 
+    scheduler.running(token)
     rng = np.random.default_rng(options.seed)
     weights = rng.normal(0, options.init_std, (128, 8))
     if not rows:
@@ -40,6 +43,9 @@ def train(token, options, lineage, rows):
                 gradient *= min(1, options.clip_norm / (np.linalg.norm(gradient) + 1e-12))
             weights += options.learning_rate * gradient
         curve.append(evaluate("train")[0])
+        scheduler.poll(token, f"Epoch {len(curve) - 1} · loss={curve[-1]:.6f}")
     val, accuracy = evaluate("validation")
-    snapshot = invoke("parameter", "snapshot", dict(weights=weights.astype("float32").tolist()))
+    snapshot = call(
+        parameter_address(lineage["idc"]) + "/snapshot", dict(weights=weights.astype("float32").tolist())
+    )
     return dict(snapshot, curve=curve, loss=curve[-1], validation=dict(val_loss=val, accuracy=accuracy))

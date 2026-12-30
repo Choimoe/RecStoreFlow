@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from recstore_runtime.processes import validate_checkpoint
+from shared import scheduler
 from shared.http import service
 from shared.storage import ROOT, database
 
@@ -110,6 +111,7 @@ def save(job: Training):
             "UPDATE versions SET training=? WHERE version=?",
             (json.dumps({"job": job.training, **manifest.get("extra", {})}), version),
         )
+    scheduler.archived(job.training, version, f"s3://{bucket}/{prefix}/")
     return {"version": version, "uri": f"s3://{bucket}/{prefix}/"}
 
 

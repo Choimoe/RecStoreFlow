@@ -5,13 +5,12 @@ import json
 import os
 import time
 from pathlib import Path
-from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from recstore_runtime.schema import TrainingOptions
-from shared import telemetry
+from shared import scheduler, telemetry
 from shared.http import invoke, service
 from shared.settings import PROJECT
 from shared.storage import database
@@ -85,16 +84,21 @@ def train(inputs: dict):
         options, lineage, rows = resolve(inputs, key)
     except ValidationError as exc:
         raise HTTPException(422, str(exc)) from exc
-    token = uuid4().hex
-    with database("training") as db:
-        db.execute(
-            "INSERT INTO jobs VALUES(?,?,?,NULL,'running',?,'{}',NULL)",
-            (token, key, time.time(), json.dumps(lineage)),
-        )
+    token, idc = scheduler.submit(
+        "training", inputs, dict(lineage=lineage, refs=Refs.model_validate(inputs).model_dump())
+    )
+    lineage["idc"] = idc
     status, result, error = "failed", {}, None
     try:
+        with database("training") as db:
+            db.execute(
+                "INSERT INTO jobs VALUES(?,?,?,NULL,'running',?,'{}',NULL)",
+                (token, key, time.time(), json.dumps(lineage)),
+            )
         output = backend.train(token, options, lineage, rows)
         result = {k: v for k, v in output.items() if k != "weights"}
+        if scheduler.finish(token, "completed", "训练完成", result) == "stopped":
+            raise HTTPException(409, "实验已停止")
         status = "completed"
         return dict(
             output, training=token, epochs=options.epochs, config=options.model_dump(), lineage=lineage
@@ -106,6 +110,8 @@ def train(inputs: dict):
         error = f"任务 {token} 失败，{type(exc).__name__}，请查看 worker.log"
         raise HTTPException(500, error) from exc
     finally:
+        if status != "completed":
+            status = scheduler.finish(token, status, error)
         with database("training") as db:
             db.execute(
                 "UPDATE jobs SET ended=?,status=?,result=?,error=? WHERE id=?",

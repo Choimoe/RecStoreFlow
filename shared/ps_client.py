@@ -10,13 +10,13 @@ from shared.http import call
 from shared.settings import CONTROL
 
 
-def parameter_address():
-    return call(f"{CONTROL}/resolve/parameter?idc={telemetry.IDC}")["address"]
+def parameter_address(idc=None):
+    return call(f"{CONTROL}/resolve/parameter?idc={idc or telemetry.IDC}")["address"]
 
 
 @contextmanager
-def allocate(**spec):
-    address = parameter_address()
+def allocate(idc=None, **spec):
+    address = parameter_address(idc)
     session = call(address + "/allocate", dict(owner=os.getpid(), **spec))
     failed = True
     try:
