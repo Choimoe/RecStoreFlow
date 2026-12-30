@@ -1,6 +1,6 @@
 import requests
 
-from common import CONTROL, PORTS
+from shared.settings import CONTROL, PORTS
 
 
 def request(method, path, data=None, port=PORTS["control"]):
@@ -32,8 +32,11 @@ if __name__ == "__main__":
     assert assignments == {baseline, candidate}
     metrics = run("evaluate")["metrics"]
     assert {row["version"] for row in metrics} == {baseline, candidate}
-    print(request("PUT", "/flows/rollback", {"steps": ["archive.load", "parameter.restore",
-                                                        "experiment.route"]}))
+    print(
+        request(
+            "PUT", "/flows/rollback", {"steps": ["archive.load", "parameter.restore", "experiment.route"]}
+        )
+    )
     run("rollback", version=baseline, percent=100)
     assert request("GET", "/current", port=PORTS["experiment"])["baseline"] == baseline
     print("PASS", CONTROL + "/runs")
