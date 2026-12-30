@@ -1,0 +1,38 @@
+import logging
+import os
+from contextlib import contextmanager
+
+import requests
+from fastapi import HTTPException
+
+from common import CONTROL, call
+import telemetry
+
+
+def parameter_address():
+    return call(f"{CONTROL}/resolve/parameter?idc={telemetry.IDC}")["address"]
+
+
+@contextmanager
+def allocate(**spec):
+    address = parameter_address()
+    session = call(address + "/allocate", dict(owner=os.getpid(), **spec))
+    failed = True
+    try:
+        yield dict(session, address=address)
+        failed = False
+    finally:
+        try:
+            call(address + "/release", {"token":session["token"], "failed":failed})
+        except HTTPException:
+            logging.exception("PS release failed")
+
+
+def active_sessions():
+    try:
+        address = parameter_address()
+        result = requests.get(address + "/sessions",timeout=.5)
+        result.raise_for_status()
+        return {r["token"] for r in result.json() if r["healthy"]}
+    except (requests.RequestException, HTTPException):
+        return set()
